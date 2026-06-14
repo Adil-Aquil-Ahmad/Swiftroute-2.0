@@ -70,8 +70,12 @@ DEPART_PEAK_SHARE = 0.65      # fraction of trips drawn from the peak vs uniform
 # --------------------------------------------------------------------------- #
 STEP_LENGTH = 1.0             # seconds of sim time per step
 CONTROL_INTERVAL = 5          # run engines (congestion/predict/signal/route) every N steps
-VEHICLE_SAMPLE = 1200         # max vehicle positions streamed to the dashboard
+VEHICLE_SAMPLE = 600          # max vehicle positions streamed to the dashboard
 USE_LIBSUMO = True            # in-process binding (fast). Falls back to traci.
+# Scale live-dashboard demand for a smooth, free-flowing demo on modest RAM.
+# The 30k route file is kept intact; SUMO's --scale emits this fraction of it.
+# The baseline-vs-SwiftRoute comparison always runs the full demand (scale 1.0).
+LIVE_SCALE = 0.5
 
 # --------------------------------------------------------------------------- #
 # Congestion engine (Phase 6)

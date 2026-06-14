@@ -43,12 +43,26 @@ def _get_conn():
     return traci, "traci"
 
 
+# The parsed network is read once and reused across simulation instances so that
+# restarting / resetting doesn't pay the multi-second readNet cost each time.
+_NET_CACHE = None
+
+
+def _load_net():
+    global _NET_CACHE
+    if _NET_CACHE is None:
+        _NET_CACHE = sumolib.net.readNet(str(C.NET_FILE))
+    return _NET_CACHE
+
+
 class SwiftRouteSimulation:
     def __init__(self, mode: str = "swiftroute", speed: float = 15.0,
-                 live: bool = True):
+                 live: bool = True, scale: float | None = None):
         self.mode = mode if mode in ("baseline", "swiftroute") else "swiftroute"
         self.speed = speed                 # sim-seconds per wall-second (0 = max)
         self.live = live                   # push frontend payloads to STATE
+        # Demand scaling: light for the live demo, full for the comparison.
+        self.scale = scale if scale is not None else (C.LIVE_SCALE if live else 1.0)
         self.adaptive = self.mode == "swiftroute"
         self._stop = threading.Event()
         self._pause = threading.Event()
@@ -56,7 +70,7 @@ class SwiftRouteSimulation:
         self.finished = False
         self.conn = None
         self.backend = None
-        self.net = sumolib.net.readNet(str(C.NET_FILE))
+        self.net = _load_net()
         self.edge_ids = [e.getID() for e in self.net.getEdges()
                          if not e.isSpecial()]
         self.metrics: Metrics | None = None
@@ -69,6 +83,7 @@ class SwiftRouteSimulation:
         args = [
             sumolib.checkBinary("sumo"),
             "-c", str(C.SUMOCFG_FILE),
+            "--scale", str(self.scale),
             "--device.rerouting.probability", "0",
             "--time-to-teleport", "120",
             "--ignore-route-errors", "true",
@@ -224,12 +239,12 @@ class SwiftRouteSimulation:
                               f"running={snap['running']} arrived={snap['arrived']} "
                               f"avgspd={snap['avg_speed_kmh']}", flush=True)
 
-                # pacing for the live dashboard
+                # pacing for the live dashboard; always yield the GIL a touch so
+                # API requests stay snappy even when the sim is behind schedule.
                 if self.speed > 0:
                     target = wall0 + (step * C.STEP_LENGTH) / self.speed
                     delay = target - time.time()
-                    if delay > 0:
-                        time.sleep(delay)
+                    time.sleep(delay if delay > 0 else 0.003)
 
         self.finished = True
         try:
@@ -254,6 +269,16 @@ class SwiftRouteSimulation:
 
     def set_speed(self, speed: float) -> None:
         self.speed = max(0.0, float(speed))
+
+    def set_adaptive(self, flag: bool) -> None:
+        """Flip baseline <-> SwiftRoute control live, without restarting SUMO."""
+        self.adaptive = bool(flag)
+        self.mode = "swiftroute" if flag else "baseline"
+        if getattr(self, "signals", None) is not None:
+            self.signals.adaptive = self.adaptive
+        if self.metrics is not None:
+            self.metrics.mode = self.mode
+        STATE.update(status={"mode": self.mode})
 
     def stop(self) -> None:
         self._stop.set()

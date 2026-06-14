@@ -12,10 +12,11 @@ forecaster (ai/predictor.py) for a learned congestion estimate.
 """
 from __future__ import annotations
 
-import bisect
 import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
+
+import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from config import settings as C  # noqa: E402
@@ -41,12 +42,18 @@ class PredictionEngine:
 
     # ------------------------------------------------------------------ #
     def _load_future_events(self, rou_file: Path) -> None:
-        """Build a time-sorted list of (edge_entry_time, edge) events from the
-        routed vehicles, using accumulated free-flow travel times."""
-        times: list[float] = []
-        edges: list[str] = []
+        """Build a time-sorted index of (edge_entry_time, edge) events from the
+        routed vehicles, using accumulated free-flow travel times.
+
+        Stored as NumPy arrays (float32 times, int32 edge indices) rather than
+        Python lists of strings — ~10x less memory for the ~1.4M events and a
+        faster searchsorted/bincount query path."""
+        edge_to_idx = {e: i for i, e in enumerate(self.edge_ids)}
+        self._idx_to_edge = self.edge_ids
         free_tt = {e: self.net.getEdge(e).getLength() /
                    max(self.net.getEdge(e).getSpeed(), 1.0) for e in self.edge_ids}
+        times: list[float] = []
+        eidx: list[int] = []
         count = 0
         try:
             for _, veh in ET.iterparse(str(rou_file), events=("end",)):
@@ -58,28 +65,32 @@ class PredictionEngine:
                     veh.clear(); continue
                 t = depart
                 for e in route.get("edges", "").split():
-                    if e in self.edge_set:
+                    i = edge_to_idx.get(e)
+                    if i is not None:
                         times.append(t)
-                        edges.append(e)
+                        eidx.append(i)
                         t += free_tt.get(e, 5.0)
                 count += 1
                 veh.clear()
         except Exception as exc:  # pragma: no cover
             print(f"[predict] could not parse routes: {exc}")
-        order = sorted(range(len(times)), key=times.__getitem__)
-        self._ev_time = [times[i] for i in order]
-        self._ev_edge = [edges[i] for i in order]
-        print(f"[predict] indexed {len(self._ev_time)} future edge-arrivals "
+        t_arr = np.asarray(times, dtype=np.float32)
+        e_arr = np.asarray(eidx, dtype=np.int32)
+        order = np.argsort(t_arr, kind="stable")
+        self._ev_time = t_arr[order]
+        self._ev_edge_idx = e_arr[order]
+        print(f"[predict] indexed {self._ev_time.size} future edge-arrivals "
               f"from {count} vehicles")
 
     def _future_demand(self, sim_time: float) -> dict[str, int]:
-        lo = bisect.bisect_left(self._ev_time, sim_time)
-        hi = bisect.bisect_left(self._ev_time, sim_time + C.PREDICTION_HORIZON)
-        demand: dict[str, int] = {}
-        for i in range(lo, hi):
-            e = self._ev_edge[i]
-            demand[e] = demand.get(e, 0) + 1
-        return demand
+        lo = int(np.searchsorted(self._ev_time, sim_time, side="left"))
+        hi = int(np.searchsorted(self._ev_time, sim_time + C.PREDICTION_HORIZON, side="left"))
+        if hi <= lo:
+            return {}
+        counts = np.bincount(self._ev_edge_idx[lo:hi],
+                             minlength=len(self._idx_to_edge))
+        nz = np.nonzero(counts)[0]
+        return {self._idx_to_edge[i]: int(counts[i]) for i in nz}
 
     # ------------------------------------------------------------------ #
     def predict(self, sim_time: float, congestion: dict) -> dict:

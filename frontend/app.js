@@ -1,5 +1,11 @@
-/* SwiftRoute dashboard — talks only to the FastAPI /api endpoints. */
-const POLL_MS = 1500;
+/* SwiftRoute dashboard — talks only to the FastAPI /api endpoints.
+ *
+ * Performance model: the full ~13k-edge network is drawn ONCE as a static dim
+ * base layer and never restyled. Live state is rendered as small, separate
+ * overlays (congestion, bottlenecks, vehicles, signals) that are cheap to
+ * rebuild each poll — so we never force a full-canvas redraw of 13k paths.
+ */
+const POLL_MS = 2000;
 let currentMode = "swiftroute";
 
 /* ----------------------------- Map setup ----------------------------- */
@@ -10,22 +16,20 @@ L.tileLayer(
   { attribution: "© OpenStreetMap © CARTO", subdomains: "abcd", maxZoom: 20 }
 ).addTo(map);
 
-const roadRenderer = L.canvas({ padding: 0.3 });
+// Separate canvas renderers so updating one overlay never repaints another.
+const baseRenderer = L.canvas({ padding: 0.3 });
+const congRenderer = L.canvas({ padding: 0.3 });
 const vehRenderer = L.canvas({ padding: 0.3 });
+const sigRenderer = L.canvas({ padding: 0.3 });
 
-const layers = {
-  cong: L.layerGroup().addTo(map),    // base roads (recolored)
-  veh: L.layerGroup().addTo(map),
-  sig: L.layerGroup().addTo(map),
-  pred: L.layerGroup().addTo(map),
-};
+const baseLayer = L.layerGroup().addTo(map);        // static, drawn once
+const congLayer = L.layerGroup().addTo(map);        // rebuilt each poll
+const bottleneckLayer = L.layerGroup().addTo(map);
+const vehLayer = L.layerGroup().addTo(map);
+const sigLayer = L.layerGroup().addTo(map);
 
-const edgeLayer = {};          // edgeId -> L.polyline
-let prevActive = new Set();
-let prevBottlenecks = new Set();
-const tlsMarkers = {};         // tlsId -> L.circleMarker
-
-const BASE_STYLE = { color: "#2c3a55", weight: 1, opacity: 0.55 };
+const edgeCoords = {};   // edgeId -> [[lat,lng], ...]
+const tlsMarkers = {};   // tlsId -> L.circleMarker
 
 function congColor(score) {
   if (score < 0.30) return "#19e68c";
@@ -37,24 +41,26 @@ function congColor(score) {
 /* --------------------------- Load geometry --------------------------- */
 async function loadNetwork() {
   const data = await (await fetch("/api/network")).json();
-  const gj = L.geoJSON(data, {
-    renderer: roadRenderer,
-    style: BASE_STYLE,
-    onEachFeature: (f, lyr) => { edgeLayer[f.properties.id] = lyr; },
+  data.features.forEach((f) => {
+    const latlngs = f.geometry.coordinates.map(([lon, lat]) => [lat, lon]);
+    edgeCoords[f.properties.id] = latlngs;
+    L.polyline(latlngs, { renderer: baseRenderer, color: "#2c3a55", weight: 1, opacity: 0.5 })
+      .addTo(baseLayer);
   });
-  layers.cong.addLayer(gj);
-  try { map.fitBounds(gj.getBounds(), { padding: [20, 20] }); } catch (e) {}
+  try {
+    map.fitBounds(L.latLngBounds(Object.values(edgeCoords).flat()), { padding: [20, 20] });
+  } catch (e) {}
 }
 
 async function loadTLS() {
   const data = await (await fetch("/api/tls")).json();
   data.forEach((t) => {
     const m = L.circleMarker([t.lat, t.lon], {
-      renderer: roadRenderer, radius: 4, color: "#0a0e18",
+      renderer: sigRenderer, radius: 4, color: "#0a0e18",
       weight: 1, fillColor: "#888", fillOpacity: 0.9,
     });
     tlsMarkers[t.id] = m;
-    layers.sig.addLayer(m);
+    sigLayer.addLayer(m);
   });
 }
 
@@ -65,14 +71,11 @@ function updateMetrics(m) {
   if (!m || !Object.keys(m).length) return;
   document.getElementById("clock").textContent = m.clock || "--:--:--";
   num("m-running", (m.running ?? 0).toLocaleString());
-  document.getElementById("m-speed").innerHTML =
-    `${m.avg_speed_kmh ?? 0} <small>km/h</small>`;
-  document.getElementById("m-tt").innerHTML =
-    `${m.avg_travel_time_min ?? 0} <small>min</small>`;
+  document.getElementById("m-speed").innerHTML = `${m.avg_speed_kmh ?? 0} <small>km/h</small>`;
+  document.getElementById("m-tt").innerHTML = `${m.avg_travel_time_min ?? 0} <small>min</small>`;
   num("m-arrived", (m.arrived ?? 0).toLocaleString());
   num("m-cong", m.congested_edges ?? 0);
-  document.getElementById("m-queue").innerHTML =
-    `${(m.total_halting ?? 0).toLocaleString()} <small>veh</small>`;
+  document.getElementById("m-queue").innerHTML = `${(m.total_halting ?? 0).toLocaleString()} <small>veh</small>`;
   num("m-reroutes", (m.reroutes ?? 0).toLocaleString());
   num("m-teleports", (m.teleports ?? 0).toLocaleString());
 
@@ -82,37 +85,35 @@ function updateMetrics(m) {
   cg.className = "value " + (m.congested_edges < 50 ? "good" : m.congested_edges < 200 ? "warn" : "bad");
 }
 
+// congestion = { edgeId: score }
 function updateCongestion(cong) {
-  const newActive = new Set();
-  for (const [eid, d] of Object.entries(cong)) {
-    const lyr = edgeLayer[eid];
-    if (!lyr) continue;
-    const score = d.score ?? d[0] ?? 0;
-    lyr.setStyle({ color: congColor(score), weight: 2 + score * 4, opacity: 0.95 });
-    newActive.add(eid);
+  congLayer.clearLayers();
+  if (!document.getElementById("ly-cong").checked) return;
+  for (const eid in cong) {
+    const latlngs = edgeCoords[eid];
+    if (!latlngs) continue;
+    const score = cong[eid];
+    L.polyline(latlngs, {
+      renderer: congRenderer, color: congColor(score),
+      weight: 2 + score * 4, opacity: 0.95,
+    }).addTo(congLayer);
   }
-  for (const eid of prevActive) {
-    if (!newActive.has(eid) && edgeLayer[eid] && !prevBottlenecks.has(eid))
-      edgeLayer[eid].setStyle(BASE_STYLE);
-  }
-  prevActive = newActive;
 }
 
 function updateVehicles(list) {
-  layers.veh.clearLayers();
+  vehLayer.clearLayers();
   if (!document.getElementById("ly-veh").checked) return;
   const colors = ["#ff3b4e", "#ff8c2b", "#ffe14d", "#19e68c"];
   for (const [lon, lat, lvl] of list) {
     L.circleMarker([lat, lon], {
       renderer: vehRenderer, radius: 2.2, stroke: false,
       fillColor: colors[lvl] || "#9fb", fillOpacity: 0.85,
-    }).addTo(layers.veh);
+    }).addTo(vehLayer);
   }
 }
 
 function updateSignals(sigs) {
   num("sig-count", sigs.length);
-  let anomalies = 0;
   sigs.forEach((s) => {
     const m = tlsMarkers[s.id];
     if (!m) return;
@@ -121,16 +122,11 @@ function updateSignals(sigs) {
     if (st.includes("g")) col = "#19e68c";
     else if (st.includes("y")) col = "#ffe14d";
     else if (st.includes("r")) col = "#ff3b4e";
-    const anomaly = s.anomaly;
-    if (anomaly) anomalies++;
     m.setStyle({
-      fillColor: col,
-      radius: anomaly ? 7 : 4,
-      color: anomaly ? "#ff3b4e" : "#0a0e18",
-      weight: anomaly ? 2 : 1,
+      fillColor: col, radius: s.anomaly ? 7 : 4,
+      color: s.anomaly ? "#ff3b4e" : "#0a0e18", weight: s.anomaly ? 2 : 1,
     });
   });
-  // sidebar list: busiest junctions first
   const top = [...sigs].sort((a, b) => b.queue - a.queue).slice(0, 12);
   const el = document.getElementById("signals");
   if (!top.length) { el.innerHTML = '<div class="empty">Waiting for data…</div>'; return; }
@@ -154,21 +150,15 @@ function updatePredictions(pred) {
   pill.className = "pill" + (mdl.ready ? " on" : "");
 
   const bn = pred.bottlenecks || [];
-  // highlight on map
-  const newBn = new Set();
-  bn.forEach((b) => {
-    const lyr = edgeLayer[b.edge];
-    if (lyr && document.getElementById("ly-pred").checked) {
-      lyr.setStyle({ color: "#d24bff", weight: 5, opacity: 1, dashArray: "4 4" });
-      newBn.add(b.edge);
-    }
-  });
-  for (const eid of prevBottlenecks) {
-    if (!newBn.has(eid) && edgeLayer[eid]) {
-      edgeLayer[eid].setStyle(prevActive.has(eid) ? { color: "#ff8c2b", weight: 3, dashArray: null } : BASE_STYLE);
-    }
+  bottleneckLayer.clearLayers();
+  if (document.getElementById("ly-pred").checked) {
+    bn.forEach((b) => {
+      const latlngs = edgeCoords[b.edge];
+      if (latlngs) L.polyline(latlngs, {
+        renderer: congRenderer, color: "#d24bff", weight: 5, opacity: 1, dashArray: "4 4",
+      }).addTo(bottleneckLayer);
+    });
   }
-  prevBottlenecks = newBn;
 
   const el = document.getElementById("bottlenecks");
   if (!bn.length) { el.innerHTML = '<div class="empty">No bottlenecks predicted.</div>'; return; }
@@ -189,10 +179,7 @@ function mkChart(id, color) {
     options: {
       animation: false, responsive: true, maintainAspectRatio: false,
       plugins: { legend: { display: false } },
-      scales: {
-        x: { display: false },
-        y: { beginAtZero: true, grid: { color: "#1c2740" }, ticks: { color: "#8a96a8", maxTicksLimit: 4 } },
-      },
+      scales: { x: { display: false }, y: { beginAtZero: true, grid: { color: "#1c2740" }, ticks: { color: "#8a96a8", maxTicksLimit: 4 } } },
     },
   });
 }
@@ -220,8 +207,7 @@ function updateStatus(status) {
   dot.className = "status-dot " + (status.running && phase === "running" ? "running"
     : phase === "paused" ? "paused" : phase.startsWith("error") ? "error" : "");
   if (status.mode && status.mode !== currentMode) reflectMode(status.mode);
-  const btn = document.getElementById("pauseBtn");
-  btn.textContent = phase === "paused" ? "▶ Resume" : "⏸ Pause";
+  document.getElementById("pauseBtn").textContent = phase === "paused" ? "▶ Resume" : "⏸ Pause";
 }
 
 let polling = false;
@@ -232,12 +218,12 @@ async function poll() {
     const s = await (await fetch("/api/snapshot")).json();
     updateStatus(s.status || {});
     updateMetrics(s.metrics);
-    if (document.getElementById("ly-cong").checked) updateCongestion(s.congestion || {});
+    updateCongestion(s.congestion || {});
     updateVehicles(s.vehicles || []);
     updateSignals(s.signals || []);
     updatePredictions(s.predictions || {});
     updateCharts(s.history || []);
-  } catch (e) { /* backend not ready yet */ }
+  } catch (e) { /* backend warming up */ }
   polling = false;
 }
 
@@ -255,12 +241,13 @@ function reflectMode(mode) {
 }
 async function setMode(mode) {
   reflectMode(mode);
-  const speed = document.getElementById("speed").value;
-  await control({ action: "start", mode, speed: Number(speed) });
+  await control({ action: "set_mode", mode });   // live toggle, no restart
+  poll();
 }
 async function togglePause() {
   const txt = document.getElementById("pauseBtn").textContent;
   await control({ action: txt.includes("Resume") ? "resume" : "pause" });
+  poll();
 }
 function setSpeed(v) {
   document.getElementById("speedVal").textContent = v + "×";
@@ -270,11 +257,8 @@ function triggerIncident() { control({ action: "incident", duration: 240 }); }
 
 function toggleLayer(name) {
   const on = document.getElementById("ly-" + name).checked;
-  if (name === "cong") {
-    if (on) map.addLayer(layers.cong); else map.removeLayer(layers.cong);
-  } else {
-    if (on) map.addLayer(layers[name]); else map.removeLayer(layers[name]);
-  }
+  const grp = { cong: congLayer, veh: vehLayer, sig: sigLayer, pred: bottleneckLayer }[name];
+  if (on) map.addLayer(grp); else map.removeLayer(grp);
 }
 
 /* --------------------------- Comparison ------------------------------ */
@@ -289,12 +273,9 @@ async function loadComparison() {
     const cls = r.improvement_pct > 0 ? "up" : r.improvement_pct < 0 ? "down" : "";
     const arrow = r.improvement_pct > 0 ? "▲" : r.improvement_pct < 0 ? "▼" : "·";
     const u = r.unit ? " " + r.unit : "";
-    return `<tr>
-      <td>${r.label}</td>
-      <td class="bcol">${r.baseline}${u}</td>
+    return `<tr><td>${r.label}</td><td class="bcol">${r.baseline}${u}</td>
       <td class="scol">${r.swiftroute}${u}</td>
-      <td class="imp ${cls}">${arrow} ${r.improvement_pct}%</td>
-    </tr>`;
+      <td class="imp ${cls}">${arrow} ${r.improvement_pct}%</td></tr>`;
   }).join("");
   el.innerHTML = `<table>
     <thead><tr><th>Metric</th><th>Baseline</th><th>SwiftRoute</th><th>Improvement</th></tr></thead>

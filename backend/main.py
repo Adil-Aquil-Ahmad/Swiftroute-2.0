@@ -47,6 +47,11 @@ def control(req: ControlRequest):
     global SIM
     action = req.action
 
+    # Live mode toggle: flip control behaviour without restarting SUMO (instant).
+    if action == "set_mode" and SIM is not None and STATE.status().get("running"):
+        SIM.set_adaptive((req.mode or "swiftroute") == "swiftroute")
+        return {"ok": True, "status": STATE.status()}
+
     if action in ("start", "set_mode", "reset"):
         if not _data_ready():
             return JSONResponse(
@@ -112,15 +117,17 @@ def comparison():
 # --------------------------------------------------------------------------- #
 @app.get("/api/snapshot")
 def snapshot():
-    """Everything the dashboard needs in one poll."""
+    """Everything the dashboard needs in one poll (compacted for payload size)."""
+    cong = STATE.congestion()
     return {
         "status": STATE.status(),
         "metrics": STATE.metrics(),
-        "congestion": STATE.congestion(),
+        # only the score is needed to colour the map -> {edge: score}
+        "congestion": {e: d["score"] for e, d in cong.items()},
         "signals": STATE.signals(),
         "predictions": STATE.predictions(),
         "vehicles": STATE.vehicles(),
-        "history": STATE.history(),
+        "history": STATE.history()[-150:],
     }
 
 
