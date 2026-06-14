@@ -1,0 +1,27 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# Generated simulation artifacts (rebuild with ./run.sh pipeline)
+data/delhi.osm
+data/delhi.net.xml
+data/delhi.trips.xml
+data/delhi.rou.xml
+data/delhi.rou.alt.xml
+data/*.graphml
+
+# Keep these lightweight generated files so the dashboard works after clone:
+!data/network.geojson
+!data/tls.json
+!data/comparison.json
+!data/delhi.sumocfg
+
+# OSMnx HTTP cache
+cache/
+
+# OS / editor
+.DS_Store
+*.swp

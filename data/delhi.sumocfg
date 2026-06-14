@@ -1,0 +1,20 @@
+<configuration>
+    <input>
+        <net-file value="delhi.net.xml"/>
+        <route-files value="delhi.rou.xml"/>
+    </input>
+    <time>
+        <begin value="25200"/>
+        <end value="32400"/>
+        <step-length value="1.0"/>
+    </time>
+    <processing>
+        <time-to-teleport value="180"/>
+        <max-depart-delay value="600"/>
+        <ignore-route-errors value="true"/>
+    </processing>
+    <report>
+        <no-step-log value="true"/>
+        <duration-log.disable value="true"/>
+    </report>
+</configuration>

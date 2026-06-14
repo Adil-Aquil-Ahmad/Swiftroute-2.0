@@ -1,0 +1,25 @@
+# SwiftRoute dependencies (Python 3.11+)
+
+# --- SUMO traffic simulator (binaries ship in the eclipse-sumo wheel) ---
+eclipse-sumo>=1.27
+traci>=1.27
+sumolib>=1.27
+libsumo>=1.27
+
+# --- Road network extraction ---
+osmnx>=2.1
+requests>=2.31
+
+# --- Optimization / data ---
+networkx>=3.0
+numpy>=2.0
+pandas>=2.0
+shapely>=2.0
+geopandas>=1.0
+
+# --- AI forecasting ---
+torch>=2.2
+
+# --- Backend ---
+fastapi>=0.110
+uvicorn>=0.27

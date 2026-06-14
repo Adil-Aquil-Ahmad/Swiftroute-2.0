@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SwiftRoute — Delhi Traffic Control Center</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <h1>Swift<span>Route</span></h1>
+      <span class="tag">Delhi Smart-City Traffic Control Center</span>
+    </div>
+    <div class="clock" id="clock">--:--:--</div>
+    <div class="controls">
+      <div class="toggle-group">
+        <button class="mode-btn baseline" id="mode-baseline" onclick="setMode('baseline')">Baseline</button>
+        <button class="mode-btn active" id="mode-swift" onclick="setMode('swiftroute')">SwiftRoute</button>
+      </div>
+      <button class="ctl" id="pauseBtn" onclick="togglePause()">⏸ Pause</button>
+      <div class="speed">
+        speed <input type="range" min="1" max="60" value="15" id="speed" oninput="setSpeed(this.value)" />
+        <span id="speedVal">15×</span>
+      </div>
+      <button class="ctl danger" onclick="triggerIncident()">🚧 Incident</button>
+      <span class="status-dot" id="statusDot" title="status"></span>
+    </div>
+  </header>
+
+  <div class="layout">
+    <div class="map-wrap">
+      <div id="map"></div>
+      <div class="layers">
+        <label><input type="checkbox" id="ly-cong" checked onchange="toggleLayer('cong')"> Congestion</label>
+        <label><input type="checkbox" id="ly-veh" checked onchange="toggleLayer('veh')"> Vehicles</label>
+        <label><input type="checkbox" id="ly-sig" checked onchange="toggleLayer('sig')"> Signals</label>
+        <label><input type="checkbox" id="ly-pred" checked onchange="toggleLayer('pred')"> Predicted bottlenecks</label>
+      </div>
+      <div class="legend">
+        <div style="color:var(--muted);margin-bottom:5px;">Congestion</div>
+        <div class="item"><span class="swatch" style="background:var(--c-free)"></span> Free flow</div>
+        <div class="item"><span class="swatch" style="background:var(--c-mod)"></span> Moderate</div>
+        <div class="item"><span class="swatch" style="background:var(--c-heavy)"></span> Heavy</div>
+        <div class="item"><span class="swatch" style="background:var(--c-crit)"></span> Critical</div>
+      </div>
+    </div>
+
+    <div class="sidebar">
+      <div class="metrics-grid">
+        <div class="card metric"><div class="label">Vehicles active</div><div class="value" id="m-running">0</div></div>
+        <div class="card metric"><div class="label">Network speed</div><div class="value" id="m-speed">0 <small>km/h</small></div></div>
+        <div class="card metric"><div class="label">Avg trip time</div><div class="value" id="m-tt">0 <small>min</small></div></div>
+        <div class="card metric"><div class="label">Trips completed</div><div class="value" id="m-arrived">0</div></div>
+        <div class="card metric"><div class="label">Congested roads</div><div class="value" id="m-cong">0</div></div>
+        <div class="card metric"><div class="label">Total queue</div><div class="value" id="m-queue">0 <small>veh</small></div></div>
+        <div class="card metric"><div class="label">Reroutes</div><div class="value" id="m-reroutes">0</div></div>
+        <div class="card metric"><div class="label">Gridlock teleports</div><div class="value" id="m-teleports">0</div></div>
+      </div>
+
+      <div class="card">
+        <div class="panel-title">
+          <span>Predicted bottlenecks · next 5 min</span>
+          <span class="pill" id="ai-pill">AI: off</span>
+        </div>
+        <div class="list" id="bottlenecks"><div class="empty">No bottlenecks predicted.</div></div>
+      </div>
+
+      <div class="card">
+        <div class="panel-title">
+          <span>Signal junctions</span>
+          <span class="pill" id="sig-count">0</span>
+        </div>
+        <div class="list" id="signals"><div class="empty">Waiting for data…</div></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="section-title">Live trends</div>
+  <div class="charts">
+    <div class="chart-card"><h3>Network speed (km/h)</h3><canvas id="ch-speed"></canvas></div>
+    <div class="chart-card"><h3>Total queue (veh)</h3><canvas id="ch-queue"></canvas></div>
+    <div class="chart-card"><h3>Congested roads</h3><canvas id="ch-cong"></canvas></div>
+    <div class="chart-card"><h3>Throughput (veh/min)</h3><canvas id="ch-tp"></canvas></div>
+  </div>
+
+  <div class="section-title">Baseline vs SwiftRoute &nbsp;
+    <button class="ctl" style="font-size:11px;padding:4px 10px" onclick="loadComparison()">↻ Reload</button>
+  </div>
+  <div class="card compare" id="compare">
+    <div class="empty">Run <code>python run_comparison.py</code> to populate the A/B results.</div>
+  </div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

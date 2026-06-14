@@ -1,0 +1,70 @@
+{
+  "vehicles": 14968,
+  "reroutes": 190,
+  "rows": [
+    {
+      "key": "avg_travel_time_min",
+      "label": "Avg travel time",
+      "unit": "min",
+      "baseline": 9.22,
+      "swiftroute": 8.34,
+      "improvement_pct": 9.5
+    },
+    {
+      "key": "avg_speed_overall_kmh",
+      "label": "Avg network speed",
+      "unit": "km/h",
+      "baseline": 24.8,
+      "swiftroute": 29.4,
+      "improvement_pct": 18.5
+    },
+    {
+      "key": "avg_halting",
+      "label": "Avg queue length",
+      "unit": "veh",
+      "baseline": 1373.4,
+      "swiftroute": 1029.8,
+      "improvement_pct": 25.0
+    },
+    {
+      "key": "peak_halting",
+      "label": "Peak queue length",
+      "unit": "veh",
+      "baseline": 4351,
+      "swiftroute": 3631,
+      "improvement_pct": 16.5
+    },
+    {
+      "key": "avg_congested",
+      "label": "Avg congested roads",
+      "unit": "",
+      "baseline": 172.0,
+      "swiftroute": 141.3,
+      "improvement_pct": 17.8
+    },
+    {
+      "key": "peak_congested",
+      "label": "Peak congested roads",
+      "unit": "",
+      "baseline": 474,
+      "swiftroute": 416,
+      "improvement_pct": 12.2
+    },
+    {
+      "key": "arrived",
+      "label": "Trips completed",
+      "unit": "",
+      "baseline": 8275,
+      "swiftroute": 9029,
+      "improvement_pct": 9.1
+    },
+    {
+      "key": "teleports",
+      "label": "Gridlock teleports",
+      "unit": "",
+      "baseline": 2101,
+      "swiftroute": 1561,
+      "improvement_pct": 25.7
+    }
+  ]
+}
